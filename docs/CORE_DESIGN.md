@@ -1,4 +1,6 @@
-# 核心数据层设计与 B、C 接口约定
+# 核心数据层、公共接口与集成设计（成员 A）
+
+本文记录 A 的原始核心架构职责，以及当前分工下继续负责的公共接口、ZIP 证据包联调和最终发行核对。B 的 JSON 连接器与 C 的分析、CLI 原始模块分别见 `JSON_CONNECTOR.md`、`ANALYSIS_AND_CLI.md`。本轮五项升级的首版已在主线实现；下文的 B、C 修复和测试是后续责任分配，不表示他们已完成或审查了这些改动。
 
 ## 数据流与边界
 
@@ -30,3 +32,21 @@ json = "b_package.connector:JsonConnector"
 ## 联调结论与接口演化
 
 独立 JSON 包已按本契约接入，C 的分析器直接消费 CSV 与 JSON 产生的统一记录。当前主线已验证插件安装、禁用、混合输入按 `f1` 严格比较，以及 Markdown、CSV、HTML 报告导出。若后续需要扩展字段，应先共同修订公共契约，再更新连接器、分析模块和契约测试。
+
+## 当前公共接口与模块交接
+
+升级后的主流程是 `CSV/JSON 实验记录或逐样本预测 → ExperimentRecord → 基础指标与可选 MCC → 核心可比性与可选元数据审计 → AnalysisResult → Markdown/CSV/HTML、可选 LaTeX 与 ZIP 证据包`。`ExperimentRecord.evidence` 为可选映射；`AnalysisResult` 汇集指标计算、审计、Baseline 差值和配置差异。原始字段和导入调用保持兼容。
+
+`extensions.py` 公开四种可选扩展协议：`MetricCalculator.calculate(counts)`、`ExperimentValidator.validate(records, comparability)`、`ReportExporter.export(analysis, destination)`、`ExperimentBundle.create(analysis, destination, overwrite=False)` 及 `verify(archive)`。相应入口点组为 `experimentlens.metrics`、`experimentlens.validators`、`experimentlens.exporters`、`experimentlens.bundles`。A 协调公共对象和错误边界：接口变更先明确输入、输出和失败语义，再由 B、C 更新各自模块及契约测试，最后检查组合安装与禁用场景。接口协调不代替 B、C 的代码所有权或真人 Review。
+
+## A 当前负责的 ZIP 证据包
+
+`plugins/evidence_bundle/` 是独立的 ZIP 插件。它从同一个 `AnalysisResult` 生成 `experiments.json`、`report.md`、`report.html` 和 `manifest.json`；清单为前三个文件记录 SHA-256。归档只含选中实验的记录、计算结果、审计结论和生成报告，不打包原始数据、模型权重或训练环境。创建时默认拒绝覆盖已有 ZIP；校验时不解压，检查成员名单、重复名、路径、符号链接、大小、清单结构和摘要。校验通过仅表示包内字节完整，不能证明实验可重现。
+
+A 继续负责 ZIP 生成和校验的失败边界、CLI `--bundle` / `--verify-bundle` 联调，以及与 B 的指标和审计结果、C 的报告结果在同一份归档中的一致性。若未来改动归档 schema，应同步修改插件、验证器、文档和旧包兼容策略。
+
+## 完整流程与最终发行核对
+
+A 负责在干净环境中从当前提交安装核心与五个独立插件，依次验证 CSV 基础流程、CSV+JSON 混合输入、逐样本指标、MCC、审计、Baseline、Markdown/CSV/HTML、LaTeX、ZIP 创建与校验，并覆盖插件缺失或禁用、输入错误和输出路径冲突。各模块的定向回归由对应负责人提交，A 再做跨模块联调。
+
+最终发行核对包括源码提交、适用的 Tag、六个 wheel、示例、许可证、README、发行 ZIP、SHA-256 和全新目录解压自检。当前 `v0.1.0` Tag 仍指向旧提交，不能据此声称它对应当前主线；新 Tag 应在最终成员信息、真人 Review 和发行检查完成后由团队按课程要求决定。A 在设计文档中记录真实验证结果，不代替 B、C 编写个人工作或审查记录。

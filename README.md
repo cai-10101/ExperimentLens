@@ -113,7 +113,7 @@ python -m pip check
 
 ## 扩展契约与设计
 
-`ExperimentConnector` 公开 `name`、带点号的小写 `extensions` 和 `load(source: str) -> list[ExperimentRecord]`。独立包通过 `experimentlens.connectors` 入口点注册；`load` 返回非空的统一记录列表，并按约定抛出输入、数据或插件错误。核心仅调用公开接口，不导入 JSON 包的内部代码。接口兼容范围当前为核心 `0.1.x` 与插件 `0.1.x`；变更公共字段或异常约定时先更新契约、连接器和测试，再决定是否提升版本。详情见[系统设计文档](docs/DESIGN.docx)、[核心设计说明](docs/CORE_DESIGN.md)与[JSON 连接器设计说明](docs/JSON_CONNECTOR.md)。
+`ExperimentConnector` 公开 `name`、带点号的小写 `extensions` 和 `load(source: str) -> list[ExperimentRecord]`。独立包通过 `experimentlens.connectors` 入口点注册；`load` 返回非空的统一记录列表，并按约定抛出输入、数据或插件错误。核心仅调用公开接口，不导入 JSON 包的内部代码。接口兼容范围当前为核心 `0.1.x` 与插件 `0.1.x`；变更公共字段或异常约定时先更新契约、连接器和测试，再决定是否提升版本。详情见[系统设计文档](docs/ExperimentLens.docx)、[核心设计说明](docs/CORE_DESIGN.md)与[JSON 连接器设计说明](docs/JSON_CONNECTOR.md)。
 
 ## 协作与贡献
 
@@ -131,6 +131,6 @@ python -m pip check
 
 ## 许可与已知限制
 
-项目采用 [MIT 许可证](LICENSE)：规则简明，允许使用、修改和再分发，但分发时需保留版权及许可声明。独立 JSON 包也包含同一许可文本。运行时只使用 Python 标准库；`setuptools` 是构建依赖，`build` 仅用于手动构建，CI 使用 GitHub 官方 Actions。本项目不打包第三方源码。三位贡献者应在最终发布前确认共同采用此许可。
+项目采用 [MIT 许可证](LICENSE)：规则简明，允许使用、修改和再分发，但分发时需保留版权及许可声明。独立 JSON 包也包含同一许可文本。运行时只使用 Python 标准库；`setuptools` 是构建依赖，`build` 仅用于手动构建，CI 使用 GitHub 官方 Actions。本项目不打包第三方源码。三位贡献者已确认共同采用 MIT 许可证。
 
 已知限制：`f1_score` 仅在 JSON 嵌套 `results` 中映射为 `f1`；其他指标名称、定义和优化方向须由使用者核对，常见损失与耗时指标默认越低越好，其余默认越高越好。审计只能检查实际提供的证据，无法从名称证明数据或评价代码相同。HTML 是本地静态报告，可筛选、排序和切换 Baseline，但不能在页面内导入数据；筛选只改变可见行与图表，最优值和结论依据导入时的完整集合。不同数据集、任务或划分不会得到跨实验结论。当前无数据库、服务端 API 或远程数据源。
