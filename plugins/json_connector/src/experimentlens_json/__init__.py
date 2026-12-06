@@ -59,6 +59,7 @@ def _record(item: object, source: str) -> ExperimentRecord:
         metrics=metrics,
         config=item.get("config", {}),
         source=source,
+        evidence=item.get("evidence", {}),
     )
 
 

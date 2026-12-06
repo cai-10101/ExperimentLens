@@ -17,6 +17,7 @@ class ExperimentRecord:
     metrics: dict[str, float]
     config: dict[str, Any] = field(default_factory=dict)
     source: str = ""
+    evidence: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for name in ("experiment_id", "model", "dataset", "task", "split", "source"):
@@ -43,3 +44,5 @@ class ExperimentRecord:
         self.metrics = normalized_metrics
         if not isinstance(self.config, dict):
             raise DataValidationError("config must be a mapping")
+        if not isinstance(self.evidence, dict):
+            raise DataValidationError("evidence must be a mapping")

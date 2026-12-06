@@ -1,14 +1,18 @@
 """Command-line interface for ExperimentLens."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import sys
 from typing import Sequence
 
 from .analyzer import analyze_experiments
+from .audit import run_audit
+from .extensions import discover_extensions
 from .errors import ConnectorError, DataValidationError, ExperimentLensError, InputError
 from .importer import load_experiments
+from .predictions import attach_calculations, load_prediction_csv
 from .reporter import export_summary_csv, generate_html_report, generate_report
 
 
@@ -28,6 +32,31 @@ def _parse_directions(items: list[str] | None) -> dict[str, str]:
             )
         directions[metric] = direction
     return directions
+
+
+def _parse_config_filters(items: list[str]) -> dict[str, object]:
+    filters: dict[str, object] = {}
+    for item in items:
+        if "=" not in item or not item.split("=", 1)[0].strip():
+            raise DataValidationError(f"invalid --filter-config {item!r}; expected KEY=VALUE")
+        key, value = item.split("=", 1)
+        try:
+            filters[key.strip()] = json.loads(value)
+        except json.JSONDecodeError:
+            filters[key.strip()] = value
+    return filters
+
+
+def _parse_exports(items: list[str]) -> dict[str, str]:
+    exports: dict[str, str] = {}
+    for item in items:
+        if "=" not in item:
+            raise DataValidationError(f"invalid --export {item!r}; expected FORMAT=PATH")
+        name, path = item.split("=", 1)
+        if not name.strip() or not path.strip() or name in exports:
+            raise DataValidationError(f"invalid or duplicate --export {item!r}")
+        exports[name.strip()] = path.strip()
+    return exports
 
 
 def _is_same_file_or_resolved(p1: Path, p2: Path) -> bool:
@@ -59,6 +88,7 @@ def _validate_output_paths(
     output_markdown: str | None,
     output_csv: str | None,
     output_html: str | None,
+    extra_outputs: dict[str, str] | None = None,
 ) -> None:
     """Ensure output destination paths do not overwrite any input data files or collide with each other."""
     input_paths: list[Path] = []
@@ -77,6 +107,8 @@ def _validate_output_paths(
         out_map["--csv-output"] = Path(output_csv)
     if output_html:
         out_map["--html-output"] = Path(output_html)
+    for name, path in (extra_outputs or {}).items():
+        out_map[f"--export {name}"] = Path(path)
 
     # Check for collision with imported input files (handles path equality, symlinks, and hard links)
     for opt_name, out_p in out_map.items():
@@ -104,7 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "paths",
-        nargs="+",
+        nargs="*",
         help="Experiment files or directories to import (e.g., examples/experiments).",
     )
     parser.add_argument(
@@ -153,6 +185,26 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="EXP_ID",
         help="Only analyze experiments with the specified experiment_id (repeatable).",
     )
+    parser.add_argument("--baseline", help="Experiment ID used as the comparison baseline.")
+    parser.add_argument("--predictions", action="append", default=[], metavar="CSV",
+                        help="Per-sample binary predictions CSV; repeatable.")
+    parser.add_argument("--disable-metric", action="append", default=[], metavar="NAME",
+                        help="Disable an optional metric calculator such as mcc.")
+    parser.add_argument("--disable-validator", action="append", default=[], metavar="NAME",
+                        help="Disable an optional audit validator such as metadata.")
+    parser.add_argument("--export", action="append", default=[], metavar="FORMAT=PATH",
+                        help="Use an installed independent report exporter, such as latex=table.tex.")
+    parser.add_argument("--disable-exporter", action="append", default=[], metavar="NAME",
+                        help="Disable an optional report exporter.")
+    parser.add_argument("--bundle", metavar="ZIP", help="Write a selected-experiment evidence ZIP.")
+    parser.add_argument("--bundle-overwrite", action="store_true", help="Replace an existing evidence ZIP.")
+    parser.add_argument("--verify-bundle", metavar="ZIP", help="Verify an evidence ZIP without importing experiments.")
+    parser.add_argument("--disable-bundle", action="append", default=[], metavar="NAME",
+                        help="Disable an optional evidence bundle plugin.")
+    parser.add_argument("--filter-task", help="Only analyze the given task.")
+    parser.add_argument("--filter-source", help="Only analyze records whose source contains this text.")
+    parser.add_argument("--filter-config", action="append", default=[], metavar="KEY=VALUE",
+                        help="Filter a config key, including dotted nested keys; repeatable.")
     parser.add_argument(
         "--strict-comparability",
         action="store_true",
@@ -170,14 +222,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.verify_bundle:
+            bundles, errors = discover_extensions("experimentlens.bundles", set(args.disable_bundle))
+            if "zip" not in bundles:
+                raise DataValidationError(f"ZIP bundle verifier is unavailable; discovery errors: {errors}")
+            problems = bundles["zip"].verify(Path(args.verify_bundle))
+            if problems:
+                raise DataValidationError("bundle verification failed: " + "; ".join(problems))
+            sys.stdout.write("Bundle SHA-256 and ZIP structure: PASS\n")
+            return 0
         disabled = {name.strip() for name in args.disable_connector if name.strip()} or None
         directions = _parse_directions(args.direction)
-        records = load_experiments(args.paths, disabled_connectors=disabled)
+        records = load_experiments(args.paths, disabled_connectors=disabled) if args.paths else []
+        batches = load_prediction_csv(args.predictions)
+        export_specs = _parse_exports(args.export)
+        if not records and not batches:
+            raise InputError("at least one experiment path or --predictions CSV is required")
+        records, calculations, calculation_warnings = attach_calculations(
+            records, batches, set(args.disable_metric),
+        )
 
         # Guard against output paths overwriting input files or each other (including hardlinks/symlinks)
-        imported_sources = {r.source for r in records if r.source}
-        _validate_output_paths(imported_sources, args.output, args.csv_output, args.html_output)
+        imported_sources = {r.source for r in records if r.source} | {str(p) for p in args.predictions}
+        all_extra = dict(export_specs)
+        if args.bundle:
+            all_extra["bundle"] = args.bundle
+        _validate_output_paths(imported_sources, args.output, args.csv_output, args.html_output, all_extra)
 
+        config_filters = _parse_config_filters(args.filter_config)
+        preview = analyze_experiments(
+            records, filter_dataset=args.filter_dataset, filter_model=args.filter_model,
+            filter_ids=args.filter_id or None, filter_task=args.filter_task,
+            filter_source=args.filter_source, filter_config=config_filters,
+        )
+        audit = run_audit(preview.records, preview.comparability, set(args.disable_validator))
+        blocks = [f"{f.rule_id}: {f.reason}" for f in audit.findings if f.status == "BLOCK"]
         analysis = analyze_experiments(
             records,
             sort_by=args.sort_by,
@@ -186,7 +265,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             filter_dataset=args.filter_dataset,
             filter_model=args.filter_model,
             filter_ids=args.filter_id or None,
+            baseline_id=args.baseline,
+            filter_task=args.filter_task,
+            filter_source=args.filter_source,
+            filter_config=config_filters,
+            blocked_reasons=blocks,
         )
+        analysis.calculations = calculations
+        analysis.calculation_warnings = calculation_warnings
+        analysis.audit = audit
         markdown = generate_report(analysis, title=args.title)
 
         if args.output:
@@ -203,6 +290,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             html_path = Path(args.html_output)
             html_path.parent.mkdir(parents=True, exist_ok=True)
             html_path.write_text(generate_html_report(analysis, title=args.title), encoding="utf-8")
+
+        if export_specs:
+            exporters, errors = discover_extensions("experimentlens.exporters", set(args.disable_exporter))
+            for name, path in export_specs.items():
+                if name not in exporters:
+                    raise DataValidationError(f"report exporter {name!r} is unavailable; discovery errors: {errors}")
+                try:
+                    exporters[name].export(analysis, Path(path))
+                except Exception as exc:
+                    raise DataValidationError(f"report exporter {name!r} failed: {exc}") from exc
+
+        if args.bundle:
+            bundles, errors = discover_extensions("experimentlens.bundles", set(args.disable_bundle))
+            if "zip" not in bundles:
+                raise DataValidationError(f"ZIP bundle plugin is unavailable; discovery errors: {errors}")
+            try:
+                destination = bundles["zip"].create(analysis, Path(args.bundle), overwrite=args.bundle_overwrite)
+                problems = bundles["zip"].verify(destination)
+                if problems:
+                    raise ValueError("; ".join(problems))
+            except Exception as exc:
+                raise DataValidationError(f"evidence bundle failed: {exc}") from exc
 
         return 0
     except ConnectorError as exc:

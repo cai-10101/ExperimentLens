@@ -56,14 +56,16 @@ class CsvConnector:
                         except ValueError as exc:
                             raise DataValidationError(f"{source}:{line}: {column} must be numeric") from exc
                     raw_config = row.get("config", "")
+                    raw_evidence = row.get("evidence", "")
                     try:
                         config = json.loads(raw_config) if raw_config.strip() else {}
+                        evidence = json.loads(raw_evidence) if raw_evidence.strip() else {}
                     except json.JSONDecodeError as exc:
                         raise DataValidationError(f"{source}:{line}: invalid config JSON") from exc
                     try:
                         records.append(ExperimentRecord(
                             **{name: row[name] for name in self.required_columns},
-                            metrics=metrics, config=config, source=source,
+                            metrics=metrics, config=config, source=source, evidence=evidence,
                         ))
                     except DataValidationError as exc:
                         raise DataValidationError(f"{source}:{line}: {exc}") from exc

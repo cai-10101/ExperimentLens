@@ -226,6 +226,45 @@ class AnalyzerAndCliTests(unittest.TestCase):
         self.assertIn("<!DOCTYPE html>", html_out)
         self.assertIn("指标图表：f1", html_out)
 
+    def test_baseline_changes_and_html_switch(self) -> None:
+        records = self._sample_records()
+        result = analyze_experiments(records, sort_by="f1", baseline_id="exp_001")
+        self.assertAlmostEqual(result.baseline_changes["exp_002"]["f1"]["absolute"], 0.04)
+        self.assertAlmostEqual(result.baseline_changes["exp_002"]["f1"]["relative_percent"], 0.04 / 0.77 * 100)
+        self.assertIn("与 Baseline 比较", generate_report(result))
+        html_out = generate_html_report(result)
+        self.assertIn("id='baselineSelect'", html_out)
+        self.assertIn("data-baseline-id='exp_003'", html_out)
+        self.assertIn("panel.dataset.baselineId !== baselineSelect.value", html_out)
+        panel_for_002 = html_out.split("data-baseline-id='exp_002'", 1)[1].split("data-baseline-id='exp_003'", 1)[0]
+        self.assertIn("<td>exp_001</td><td>f1</td><td>-0.04</td>", panel_for_002)
+        self.assertIn("<td>exp_002</td><td>f1</td><td>0.00</td>", panel_for_002)
+        with self.assertRaisesRegex(DataValidationError, "baseline experiment_id"):
+            analyze_experiments(records, baseline_id="unknown")
+
+        records[0].metrics["f1"] = 0.0
+        zero = analyze_experiments(records, baseline_id="exp_001")
+        self.assertIsNone(zero.baseline_changes["exp_002"]["f1"]["relative_percent"])
+
+    def test_nested_config_and_task_source_filters(self) -> None:
+        records = self._sample_records()
+        records[0].config["optimizer"] = {"learning_rate": 0.01}
+        result = analyze_experiments(
+            records, filter_task="classification", filter_source="exp_001",
+            filter_config={"optimizer.learning_rate": 0.01},
+        )
+        self.assertEqual([r.experiment_id for r in result.records], ["exp_001"])
+        diffs = analyze_experiments(records).config_diffs
+        self.assertIn("optimizer.learning_rate", diffs)
+        records[1].config["optimizer"] = {"momentum": 0.9}
+        changes = analyze_experiments(records, baseline_id="exp_001").baseline_config_changes["exp_002"]
+        self.assertEqual(changes["optimizer.learning_rate"]["kind"], "removed")
+        self.assertEqual(changes["optimizer.momentum"]["kind"], "added")
+        self.assertEqual(changes["seed"]["kind"], "modified")
+        report = generate_report(analyze_experiments(records, baseline_id="exp_001"))
+        self.assertIn("| optimizer.momentum | null | 0.9 |", report)
+        self.assertIn("| exp_002 | optimizer.momentum | added | null | 0.9 |", report)
+
     def test_csv_export_preserves_high_precision(self) -> None:
         records = [
             ExperimentRecord("exp_1", "M1", "D1", "cls", "test", {"loss": 0.123456}, {}, "a.csv"),

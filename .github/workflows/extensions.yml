@@ -1,0 +1,58 @@
+name: B-C-D-E-F extensions
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  extensions:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Build core and independent plugins
+        run: |
+          python -m pip install build
+          python -m build . --outdir /tmp/core-dist
+          for package in mcc_metric metadata_validator latex_exporter evidence_bundle; do
+            python -m build "plugins/$package" --outdir "/tmp/$package-dist"
+          done
+      - name: Test core without optional plugins
+        run: |
+          python -m pip install /tmp/core-dist/*.whl
+          python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Install and test independent plugins
+        run: |
+          for package in mcc_metric metadata_validator latex_exporter evidence_bundle; do
+            python -m pip install /tmp/$package-dist/*.whl
+            python -m unittest discover -s "plugins/$package/tests" -v
+          done
+          python -m pip check
+      - name: Exercise the integrated workflow and disabled extensions
+        run: |
+          mkdir -p /tmp/experimentlens-upgrade
+          experimentlens --predictions examples/predictions/binary.csv --baseline pred_001 \
+            -o /tmp/experimentlens-upgrade/report.md \
+            --csv-output /tmp/experimentlens-upgrade/summary.csv \
+            --html-output /tmp/experimentlens-upgrade/report.html \
+            --export latex=/tmp/experimentlens-upgrade/table.tex \
+            --bundle /tmp/experimentlens-upgrade/evidence.zip
+          experimentlens --verify-bundle /tmp/experimentlens-upgrade/evidence.zip
+          experimentlens --predictions examples/predictions/binary.csv \
+            --disable-metric mcc --disable-validator metadata \
+            -o /tmp/experimentlens-upgrade/disabled.md
+          if experimentlens --predictions examples/predictions/binary.csv \
+            --disable-exporter latex --export latex=/tmp/experimentlens-upgrade/blocked.tex \
+            -o /tmp/experimentlens-upgrade/blocked-export.md; then exit 1; fi
+          if experimentlens --predictions examples/predictions/binary.csv \
+            --disable-bundle zip --bundle /tmp/experimentlens-upgrade/blocked.zip \
+            -o /tmp/experimentlens-upgrade/blocked-bundle.md; then exit 1; fi
+          python -c "from pathlib import Path; p=Path('/tmp/experimentlens-upgrade'); assert 'mcc' in (p/'report.md').read_text(); assert 'mcc' not in (p/'disabled.md').read_text(); assert (p/'table.tex').is_file()"

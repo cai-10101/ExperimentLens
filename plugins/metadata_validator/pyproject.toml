@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "experimentlens-metadata-validator"
+version = "0.1.0"
+description = "Independent experiment evidence audit for ExperimentLens"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["experimentlens>=0.1,<0.2"]
+
+[project.entry-points."experimentlens.validators"]
+metadata = "experimentlens_metadata_validator:MetadataValidator"
+
+[tool.setuptools.packages.find]
+where = ["src"]

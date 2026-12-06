@@ -6,6 +6,8 @@ from typing import Any
 
 from .errors import DataValidationError
 from .model import ExperimentRecord
+from .predictions import MetricCalculation
+from .audit import AuditResult
 
 LOWER_IS_BETTER_METRICS = frozenset({
     "loss", "val_loss", "test_loss", "error", "error_rate",
@@ -59,6 +61,12 @@ class AnalysisResult:
     config_diffs: dict[str, dict[str, Any]] = field(default_factory=dict)
     conclusions: list[str] = field(default_factory=list)
     sort_by: str | None = None
+    baseline_id: str | None = None
+    baseline_changes: dict[str, dict[str, dict[str, float | None]]] = field(default_factory=dict)
+    baseline_config_changes: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    calculations: dict[str, MetricCalculation] = field(default_factory=dict)
+    calculation_warnings: list[str] = field(default_factory=list)
+    audit: AuditResult | None = None
 
 
 def resolve_metric_direction(
@@ -105,6 +113,11 @@ def analyze_experiments(
     filter_dataset: str | None = None,
     filter_model: str | None = None,
     filter_ids: set[str] | list[str] | None = None,
+    baseline_id: str | None = None,
+    filter_task: str | None = None,
+    filter_source: str | None = None,
+    filter_config: dict[str, Any] | None = None,
+    blocked_reasons: list[str] | None = None,
 ) -> AnalysisResult:
     """Validate comparability, compute metric summaries, and rank experiments."""
     if not isinstance(records, list) or not records or any(not isinstance(r, ExperimentRecord) for r in records):
@@ -126,12 +139,23 @@ def analyze_experiments(
     if filter_model is not None:
         target_model = filter_model.strip()
         filtered = [r for r in filtered if r.model.strip() == target_model]
+    if filter_task is not None:
+        filtered = [r for r in filtered if r.task.strip() == filter_task.strip()]
+    if filter_source is not None:
+        filtered = [r for r in filtered if filter_source in r.source]
+    if filter_config:
+        filtered = [r for r in filtered if all(
+            _flatten_config(r.config).get(key, _MISSING) == value
+            for key, value in filter_config.items()
+        )]
     if filter_ids is not None:
         allowed_ids = {str(item).strip() for item in filter_ids}
         filtered = [r for r in filtered if r.experiment_id.strip() in allowed_ids]
 
     if not filtered:
         raise DataValidationError("no experiment records matched the specified filters")
+    if baseline_id is not None and baseline_id not in {r.experiment_id for r in filtered}:
+        raise DataValidationError(f"baseline experiment_id {baseline_id!r} is not in the selected records")
 
     if metric_directions:
         for m_name in metric_directions:
@@ -164,6 +188,7 @@ def analyze_experiments(
         reasons.append(f"split mismatch: {', '.join(splits)}")
     if not common_metrics_list:
         reasons.append("no common metrics shared across all experiments")
+    reasons.extend(blocked_reasons or ())
 
     missing_metrics_reasons: list[str] = []
     for m_name in all_metrics_list:
@@ -295,14 +320,14 @@ def analyze_experiments(
 
     all_config_keys: list[str] = []
     for record in filtered:
-        for k in record.config:
+        for k in _flatten_config(record.config):
             if k not in all_config_keys:
                 all_config_keys.append(k)
 
     config_diffs: dict[str, dict[str, Any]] = {}
     if len(filtered) > 1:
         for k in all_config_keys:
-            values_by_exp = {r.experiment_id.strip(): r.config.get(k, None) for r in filtered}
+            values_by_exp = {r.experiment_id.strip(): _flatten_config(r.config).get(k, None) for r in filtered}
             first_val = next(iter(values_by_exp.values()))
             if any(v != first_val for v in values_by_exp.values()):
                 config_diffs[k] = values_by_exp
@@ -314,4 +339,74 @@ def analyze_experiments(
         config_diffs=config_diffs,
         conclusions=conclusions,
         sort_by=clean_sort,
+        baseline_id=baseline_id,
+        baseline_changes=(compare_to_baseline(sorted_records, baseline_id, comparability)
+                          if baseline_id and is_comparable else {}),
+        baseline_config_changes=(compare_config_to_baseline(sorted_records, baseline_id)
+                                 if baseline_id and is_comparable else {}),
     )
+
+
+def compare_to_baseline(
+    records: list[ExperimentRecord], baseline_id: str, comparability: ComparabilityReport,
+) -> dict[str, dict[str, dict[str, float | None]]]:
+    """Return signed absolute and relative changes; undefined zero denominators stay None."""
+    if not comparability.is_comparable:
+        return {}
+    baseline = next((r for r in records if r.experiment_id == baseline_id), None)
+    if baseline is None:
+        raise DataValidationError(f"unknown baseline experiment_id {baseline_id!r}")
+    result: dict[str, dict[str, dict[str, float | None]]] = {}
+    for record in records:
+        metrics: dict[str, dict[str, float | None]] = {}
+        for name in comparability.common_metrics:
+            current = record.metrics[name]
+            reference = baseline.metrics[name]
+            delta = current - reference
+            metrics[name] = {
+                "absolute": delta,
+                "relative_percent": None if reference == 0 else delta / abs(reference) * 100,
+            }
+        result[record.experiment_id] = metrics
+    return result
+
+
+_MISSING = object()
+
+
+def _flatten_config(config: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in config.items():
+        path = f"{prefix}.{key}" if prefix else str(key)
+        if isinstance(value, dict) and value:
+            result.update(_flatten_config(value, path))
+        else:
+            result[path] = value
+    return result
+
+
+def compare_config_to_baseline(
+    records: list[ExperimentRecord], baseline_id: str,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Describe added, removed, and modified nested configuration keys."""
+    baseline = next((r for r in records if r.experiment_id == baseline_id), None)
+    if baseline is None:
+        raise DataValidationError(f"unknown baseline experiment_id {baseline_id!r}")
+    reference = _flatten_config(baseline.config)
+    changes: dict[str, dict[str, dict[str, Any]]] = {}
+    for record in records:
+        current = _flatten_config(record.config)
+        per_key: dict[str, dict[str, Any]] = {}
+        for key in sorted(reference.keys() | current.keys()):
+            old = reference.get(key, _MISSING)
+            new = current.get(key, _MISSING)
+            if old == new:
+                continue
+            kind = "added" if old is _MISSING else "removed" if new is _MISSING else "modified"
+            per_key[key] = {
+                "kind": kind,
+                "baseline": None if old is _MISSING else old,
+                "current": None if new is _MISSING else new,
+            }
+        changes[record.experiment_id] = per_key
+    return changes

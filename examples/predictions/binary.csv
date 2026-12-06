@@ -1,0 +1,6 @@
+experiment_id,sample_id,y_true,y_pred,positive_label,model,dataset,task,split
+pred_001,s1,1,1,1,Model_P,Dataset_A,classification,test
+pred_001,s2,1,1,1,Model_P,Dataset_A,classification,test
+pred_001,s3,0,1,1,Model_P,Dataset_A,classification,test
+pred_001,s4,0,0,1,Model_P,Dataset_A,classification,test
+pred_001,s5,0,0,1,Model_P,Dataset_A,classification,test
