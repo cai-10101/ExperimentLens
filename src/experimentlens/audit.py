@@ -26,6 +26,17 @@ def run_audit(records: list[ExperimentRecord], comparability: object,
               disabled: set[str] | None = None) -> AuditResult:
     validators, errors = discover_extensions("experimentlens.validators", disabled)
     findings: list[AuditFinding] = []
+    if not comparability.is_comparable:
+        findings.append(AuditFinding(
+            "CORE_COMPARABILITY", "BLOCK", "all experiments", "; ".join(comparability.reasons),
+            "Core comparison prerequisites failed.", "Select a comparable experiment subset.",
+        ))
+    else:
+        findings.append(AuditFinding(
+            "CORE_COMPARABILITY", "PASS", "all experiments", str(comparability.common_metrics),
+            "Core task, dataset, split and common-metric checks passed.",
+            "Confirm metric definitions and sample evidence separately.",
+        ))
     for name, error in errors.items():
         findings.append(AuditFinding("PLUGIN_FAILURE", "WARN", name, "discovery error", error,
                                      "Repair or disable the validator; do not interpret this as a pass."))

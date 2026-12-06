@@ -19,5 +19,17 @@ class AuditFailureTests(unittest.TestCase):
         with patch("experimentlens.audit.discover_extensions", return_value=({"broken": BrokenValidator()}, {})):
             result = run_audit(records, comp)
         self.assertEqual(result.status, "WARN")
-        self.assertEqual(result.findings[0].rule_id, "PLUGIN_FAILURE")
-        self.assertIn("audit unavailable", result.findings[0].reason)
+        self.assertTrue(any(f.rule_id == "PLUGIN_FAILURE" and "audit unavailable" in f.reason
+                            for f in result.findings))
+
+    def test_core_mismatch_blocks_even_without_extension(self):
+        rows = [
+            ExperimentRecord("a", "M", "D1", "classification", "test", {"f1": 0.8}, {}, "a.csv"),
+            ExperimentRecord("b", "M", "D2", "classification", "test", {"f1": 0.9}, {}, "b.csv"),
+        ]
+        comp = analyze_experiments(rows).comparability
+        with patch("experimentlens.audit.discover_extensions", return_value=({}, {})):
+            result = run_audit(rows, comp)
+        self.assertEqual(result.status, "BLOCK")
+        self.assertTrue(any(f.rule_id == "CORE_COMPARABILITY" and f.status == "BLOCK"
+                            for f in result.findings))

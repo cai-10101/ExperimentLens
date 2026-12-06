@@ -256,7 +256,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             filter_source=args.filter_source, filter_config=config_filters,
         )
         audit = run_audit(preview.records, preview.comparability, set(args.disable_validator))
-        blocks = [f"{f.rule_id}: {f.reason}" for f in audit.findings if f.status == "BLOCK"]
+        blocks = [f"{f.rule_id}: {f.reason}" for f in audit.findings
+                  if f.status == "BLOCK" and f.rule_id != "CORE_COMPARABILITY"]
         analysis = analyze_experiments(
             records,
             sort_by=args.sort_by,
