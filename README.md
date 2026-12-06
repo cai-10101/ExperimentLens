@@ -119,7 +119,7 @@ python -m pip check
 
 发现问题可在 GitHub Issue 或 PR 中描述输入、实际结果、预期结果和复现方法。常规改动从独立分支提交 PR，由另一位成员检查程序行为、边界与测试；作者修订或有依据地回应，审查人复核新提交后由有写入权限的成员合并。代表性记录：[A 的 PR #1](https://github.com/cai-10101/ExperimentLens/pull/1)由 C 提出核心错误处理意见并在修订后批准；[C 的 PR #2](https://github.com/cai-10101/ExperimentLens/pull/2)由 B 提出输出覆盖、浮点精度等问题并在修订后于 PR 评论给出批准结论；[B 的 PR #3](https://github.com/cai-10101/ExperimentLens/pull/3)由 A 指出指标别名归一化问题，B 修复后 A 再次复核并批准。发布材料的直接提交由项目成员明确决定，不改变上述已有审查记录。
 
-本轮 B/C/D/E/F 综合升级由成员 A 在 `feat/experimentlens-bcdef` 分支独立实现；新分支的审查情况以实际 PR 或本地审查记录为准，不把之前三条 PR 的 Review 算作本轮审查。
+本轮 B/C/D/E/F 综合升级由成员 A 在 `feat/experimentlens-bcdef` 分支独立实现，随后直接快进合并至 `main`。本轮没有独立成员的 Review 记录；此前三条 PR 的审查不能算作本轮审查。
 
 ### 成员贡献与 AI 核验
 
